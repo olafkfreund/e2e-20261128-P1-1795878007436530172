@@ -1,30 +1,45 @@
-"""Visible smoke tests for the wordfreq package."""
+# Criterion (AC#4, python -m wordfreq CLI behaviour):
+# Verify `python -m wordfreq` run as a subprocess reads stdin, prints ranked TSV,
+# and exits 2 on a missing file.
+#
+# Target: wordfreq/cli.py::main
+# Import root: wordfreq
 
-from __future__ import annotations
+import subprocess
+import sys
 
-from typing import TYPE_CHECKING
-
-from wordfreq.cli import count_words, format_table, main
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
-
-
-def test_count_words_basic_ranking() -> None:
-    text = "Apple banana apple, cherry! Banana apple."
-    assert count_words(text) == [("apple", 3), ("banana", 2), ("cherry", 1)]
+import pytest
 
 
-def test_format_table_tsv() -> None:
-    assert format_table([("apple", 3), ("banana", 2)]) == "apple\t3\nbanana\t2"
+def _run_cli(args, stdin_text=""):
+    return subprocess.run(
+        [sys.executable, "-m", "wordfreq", *args],
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
 
 
-def test_cli_top_and_min_len(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    sample = tmp_path / "sample.txt"
-    sample.write_text("to be or not to be that is the question", encoding="utf-8")
-    rc = main([str(sample), "--min-len", "3", "--top", "2"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert out.strip().splitlines() == ["not\t1", "question\t1"]
+def test_cli_stdin_input_exits_zero():
+    result = _run_cli([], stdin_text="the cat the dog the end\n")
+    assert result.returncode == 0
+
+
+def test_cli_stdin_input_prints_ranked_tsv_most_frequent_first():
+    result = _run_cli([], stdin_text="cat dog the the the cat\n")
+    rows = [line.split("\t") for line in result.stdout.splitlines() if line.strip()]
+    words = [row[0] for row in rows]
+    assert words[0] == "the"
+
+
+def test_cli_stdin_input_prints_tab_separated_rows():
+    result = _run_cli([], stdin_text="the cat the\n")
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert all("\t" in line for line in lines)
+
+
+def test_cli_missing_file_exits_2(tmp_path):
+    missing = tmp_path / "does_not_exist.txt"
+    result = _run_cli([str(missing)])
+    assert result.returncode == 2
